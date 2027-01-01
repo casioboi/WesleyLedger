@@ -24,6 +24,8 @@ import {
 } from '../lib/weeklyGriAssessment'
 import styles from './ReportsPage.module.css'
 
+const PDF_CHUNK_RELOAD_KEY = 'wesleyLedger.pdfChunkReloaded'
+
 export function ReportsPage() {
   const { showToast } = useToast()
   const { profile } = useChurchProfile()
@@ -80,6 +82,7 @@ export function ReportsPage() {
       const period = reportType === 'weekly-gri' ? '' : `-Q${quarter}-${year}`
       const fname = `WesleyLedger-${safeSociety}${period}${suffix}.pdf`
       await exportReportToPdf(el, fname, reportType === 'weekly-gri' ? 'landscape' : 'portrait')
+      clearPdfChunkReloadMarker()
       if (!silent) {
         showToast(
           Capacitor.isNativePlatform()
@@ -91,6 +94,14 @@ export function ReportsPage() {
       }
     } catch (err) {
       console.error('PDF export error:', err)
+      if (isDynamicModuleLoadError(err)) {
+        if (reloadOnceForStalePdfChunk()) return
+        showToast(
+          'The PDF exporter still could not load after the app refreshed. Refresh the page and try again.',
+          'error'
+        )
+        return
+      }
       showToast('Could not export the report. Please try again.', 'error')
     } finally {
       setPdfBusy(false)
@@ -263,4 +274,32 @@ function todayIso(): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
+}
+
+function isDynamicModuleLoadError(error: unknown): boolean {
+  return (
+    error instanceof TypeError &&
+    /dynamically imported module|module script/i.test(error.message)
+  )
+}
+
+function reloadOnceForStalePdfChunk(): boolean {
+  try {
+    if (sessionStorage.getItem(PDF_CHUNK_RELOAD_KEY) === '1') return false
+    sessionStorage.setItem(PDF_CHUNK_RELOAD_KEY, '1')
+  } catch (error) {
+    console.warn('Unable to store the PDF refresh guard:', error)
+    return false
+  }
+
+  window.location.reload()
+  return true
+}
+
+function clearPdfChunkReloadMarker(): void {
+  try {
+    sessionStorage.removeItem(PDF_CHUNK_RELOAD_KEY)
+  } catch (error) {
+    console.warn('Unable to clear the PDF refresh guard:', error)
+  }
 }
