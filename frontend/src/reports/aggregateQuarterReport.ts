@@ -1,6 +1,7 @@
 import { getMergedExpenditureLines, getMergedIncomeLines } from '../data/ledgerLines'
 import { isIsoDateInRange } from '../lib/quarters'
 import { remittanceFromGriMinor } from '../lib/remittance'
+import type { CustomLinesPayload } from '../ledger/customLinesStore'
 import type { LedgerTransaction } from '../ledger/ledgerTypes'
 
 export type ReportRow = {
@@ -24,7 +25,8 @@ export function buildQuarterReport(
   transactions: LedgerTransaction[],
   startIso: string,
   endIso: string,
-  isIncomeGriEligible: (lineId: string) => boolean
+  isIncomeGriEligible: (lineId: string) => boolean,
+  customLines: CustomLinesPayload
 ): QuarterReportData {
   const incomeMap = new Map<string, number>()
   const expMap = new Map<string, number>()
@@ -60,17 +62,44 @@ export function buildQuarterReport(
     return computed
   }
 
-  const incomeRows: ReportRow[] = getMergedIncomeLines().map((l) => ({
+  const incomeLineDefs = getMergedIncomeLines(customLines)
+  const expenditureLineDefs = getMergedExpenditureLines(customLines)
+
+  const incomeRows: ReportRow[] = incomeLineDefs.map((l) => ({
     sectionTitle: l.sectionTitle,
     label: l.label,
     minor: incomeMap.get(l.id) ?? 0,
   }))
 
-  const expenditureRows: ReportRow[] = getMergedExpenditureLines().map((l) => ({
+  const expenditureRows: ReportRow[] = expenditureLineDefs.map((l) => ({
     sectionTitle: l.sectionTitle,
     label: l.label,
     minor: expenditureDisplayMinor(l.id),
   }))
+
+  const knownIncomeLineIds = new Set(incomeLineDefs.map((line) => line.id))
+  for (const [lineId, minor] of incomeMap) {
+    if (!knownIncomeLineIds.has(lineId)) {
+      incomeRows.push({
+        sectionTitle: 'Unmapped income',
+        label: `Unmapped line (${lineId})`,
+        minor,
+      })
+    }
+  }
+
+  const knownExpenditureLineIds = new Set(
+    expenditureLineDefs.map((line) => line.id)
+  )
+  for (const [lineId, minor] of expMap) {
+    if (!knownExpenditureLineIds.has(lineId)) {
+      expenditureRows.push({
+        sectionTitle: 'Unmapped expenditure',
+        label: `Unmapped line (${lineId})`,
+        minor,
+      })
+    }
+  }
 
   const totalIncomeMinor = incomeRows.reduce((s, r) => s + r.minor, 0)
   const totalExpenditureMinor = expenditureRows.reduce((s, r) => s + r.minor, 0)

@@ -1,10 +1,14 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 import { Capacitor } from '@capacitor/core'
 import { useChurchProfile } from '../context/useChurchProfile'
 import { useToast } from '../context/ToastContext'
 import { useGriEligibility } from '../gri/useGriEligibility'
 import { useLedger } from '../ledger/useLedger'
+import {
+  getCustomLinesSnapshot,
+  subscribeCustomLines,
+} from '../ledger/customLinesStore'
 import { quarterDateRangeIso } from '../lib/quarters'
 import { buildQuarterReport } from '../reports/aggregateQuarterReport'
 import { ReportPreview } from '../reports/ReportPreview'
@@ -25,6 +29,10 @@ export function ReportsPage() {
   const { profile } = useChurchProfile()
   const { resolveIncomeGriEligible } = useGriEligibility()
   const { transactions, year, quarter } = useLedger()
+  const customLines = useSyncExternalStore(
+    subscribeCustomLines,
+    getCustomLinesSnapshot
+  )
   const sheetRef = useRef<HTMLDivElement>(null)
   const [pdfBusy, setPdfBusy] = useState(false)
   const [reportType, setReportType] = useState<
@@ -34,8 +42,14 @@ export function ReportsPage() {
 
   const report = useMemo(() => {
     const { startIso, endIso } = quarterDateRangeIso(year, quarter)
-    return buildQuarterReport(transactions, startIso, endIso, resolveIncomeGriEligible)
-  }, [transactions, year, quarter, resolveIncomeGriEligible])
+    return buildQuarterReport(
+      transactions,
+      startIso,
+      endIso,
+      resolveIncomeGriEligible,
+      customLines
+    )
+  }, [transactions, year, quarter, resolveIncomeGriEligible, customLines])
 
   const weeklyAssessment = useMemo(() => {
     const { startIso, endIso } = calendarWeekRange(weekAnchorIso)

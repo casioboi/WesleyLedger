@@ -4,7 +4,10 @@
  */
 
 import type { LedgerLineDef } from '../ledger/ledgerTypes'
-import { getCustomLinesSnapshot } from '../ledger/customLinesStore'
+import {
+  getCustomLinesSnapshot,
+  type CustomLinesPayload,
+} from '../ledger/customLinesStore'
 
 const gri = (v: boolean) => v
 
@@ -123,16 +126,18 @@ export const EXPENDITURE_LINES: LedgerLineDef[] = [
   { id: 'e8-6', sectionId: 'exp-8', sectionTitle: '8. Other expenses remittance', label: 'Bible Week' },
 ]
 
-export function getMergedIncomeLines(): LedgerLineDef[] {
-  const custom = getCustomLinesSnapshot()
+export function getMergedIncomeLines(
+  custom: CustomLinesPayload = getCustomLinesSnapshot()
+): LedgerLineDef[] {
   const base = INCOME_LINES.map((l) =>
     custom.renamedLines[l.id] ? { ...l, label: custom.renamedLines[l.id] } : l
   )
   return [...base, ...custom.addedIncomeLines]
 }
 
-export function getMergedExpenditureLines(): LedgerLineDef[] {
-  const custom = getCustomLinesSnapshot()
+export function getMergedExpenditureLines(
+  custom: CustomLinesPayload = getCustomLinesSnapshot()
+): LedgerLineDef[] {
   const base = EXPENDITURE_LINES.map((l) =>
     custom.renamedLines[l.id] ? { ...l, label: custom.renamedLines[l.id] } : l
   )
