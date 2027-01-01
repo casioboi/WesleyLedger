@@ -69,6 +69,12 @@ service cloud.firestore {
       match /settings/{doc} {
         allow read: if canAccessUserData(userId);
         allow create, update: if canWriteUserData(userId);
+        allow update: if doc == 'ledger'
+          && isOwner(userId)
+          && isApprovedUser(userId)
+          && isFirebaseReadOnly(userId)
+          && request.resource.data.syncMode == 'firebase-read-only'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['customLines']);
         allow delete: if canWriteUserData(userId);
       }
     }

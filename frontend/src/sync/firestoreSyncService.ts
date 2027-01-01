@@ -24,6 +24,7 @@ import {
   writeBatch,
   onSnapshot,
   setDoc,
+  updateDoc,
   deleteDoc,
   getDocs,
   getDoc,
@@ -187,6 +188,17 @@ export async function upsertRemoteSettings(
 ): Promise<void> {
   getDb()
   await setDoc(settingsDoc(userId), sanitize(settings))
+}
+
+/** Update category definitions without changing the read-only ledger mode. */
+export async function upsertRemoteCustomLines(
+  userId: string,
+  customLines: CustomLinesPayload
+): Promise<void> {
+  getDb()
+  await updateDoc(settingsDoc(userId), {
+    customLines: sanitize(customLines),
+  })
 }
 
 /** Read ledger settings (used for initial load after login). */

@@ -1,20 +1,154 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
 import {
   getCustomLinesSnapshot,
   subscribeCustomLines,
   updateCustomLines,
+  setCustomLines,
 } from '../ledger/customLinesStore'
 import {
+  getMergedExpenditureLines,
+  getMergedIncomeLines,
   incomeLineGroups,
   expenditureLineGroups,
+  type LineGroup,
 } from '../data/ledgerLines'
 import type { LedgerLineDef } from '../ledger/ledgerTypes'
+import { useLedger } from '../ledger/useLedger'
+import { useAuth } from '../context/useAuth'
+import { useToast } from '../context/ToastContext'
+import { isAccountSyncReadOnly } from '../sync/accountSyncState'
+import { upsertRemoteCustomLines } from '../sync/firestoreSyncService'
+import { formatMinorAsGHS } from '../lib/money'
 import { Link } from 'react-router-dom'
 import styles from './ManageCategoriesPage.module.css'
 import layout from './PlaceholderPage.module.css'
 
+type UnmappedLine = {
+  kind: 'income' | 'expenditure'
+  lineId: string
+  count: number
+  amountMinor: number
+}
+
+function UnmappedCategoryEditor({
+  line,
+  sections,
+  userId,
+  onSaved,
+}: {
+  line: UnmappedLine
+  sections: LineGroup[]
+  userId: string | undefined
+  onSaved: (savedToCloud: boolean) => void
+}) {
+  const { showToast } = useToast()
+  const sectionOptions = sections
+    .map((group) => ({
+      sectionId: group.lines[0]?.sectionId ?? '',
+      sectionTitle: group.sectionTitle,
+    }))
+    .filter((section) => section.sectionId)
+  const [label, setLabel] = useState('')
+  const [sectionId, setSectionId] = useState(sectionOptions[0]?.sectionId ?? '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  async function saveDefinition() {
+    const section = sectionOptions.find((option) => option.sectionId === sectionId)
+    if (!label.trim() || !section) return
+
+    const previous = getCustomLinesSnapshot()
+    const definition: LedgerLineDef = {
+      id: line.lineId,
+      sectionId: section.sectionId,
+      sectionTitle: section.sectionTitle,
+      label: label.trim(),
+      ...(line.kind === 'income' ? { defaultGriEligible: false } : {}),
+    }
+    const next = {
+      ...previous,
+      ...(line.kind === 'income'
+        ? {
+            addedIncomeLines: [
+              ...previous.addedIncomeLines.filter((entry) => entry.id !== line.lineId),
+              definition,
+            ],
+          }
+        : {
+            addedExpenditureLines: [
+              ...previous.addedExpenditureLines.filter((entry) => entry.id !== line.lineId),
+              definition,
+            ],
+          }),
+    }
+
+    setSaving(true)
+    setError('')
+    try {
+      const readOnly = userId ? isAccountSyncReadOnly(userId) : false
+      if (readOnly && userId) {
+        await upsertRemoteCustomLines(userId, next)
+      }
+      setCustomLines(next)
+      setLabel('')
+      onSaved(readOnly)
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : 'Could not save this category.'
+      setCustomLines(next)
+      setError(`Saved on this device only; Firebase rejected the category update. ${message}`)
+      showToast('Category label is local only; it did not sync to Firebase.', 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className={styles.unmappedItem}>
+      <p className={styles.unmappedMeta}>
+        <code>{line.lineId}</code> · {line.count} transaction{line.count === 1 ? '' : 's'} · GHS{' '}
+        {formatMinorAsGHS(line.amountMinor)}
+      </p>
+      <label className={styles.unmappedField}>
+        Category name
+        <input
+          className={styles.input}
+          value={label}
+          onChange={(event) => setLabel(event.target.value)}
+          autoComplete="off"
+        />
+      </label>
+      <label className={styles.unmappedField}>
+        Report section
+        <select
+          className={styles.select}
+          value={sectionId}
+          onChange={(event) => setSectionId(event.target.value)}
+        >
+          {sectionOptions.map((section) => (
+            <option key={section.sectionId} value={section.sectionId}>
+              {section.sectionTitle}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        type="button"
+        className={styles.saveBtn}
+        disabled={saving || !label.trim() || !sectionId}
+        onClick={() => void saveDefinition()}
+      >
+        {saving ? 'Saving…' : 'Save name'}
+      </button>
+      {error && <p className={styles.unmappedError} role="alert">{error}</p>}
+    </div>
+  )
+}
+
 export function ManageCategoriesPage() {
-  useSyncExternalStore(subscribeCustomLines, getCustomLinesSnapshot)
+  const customLines = useSyncExternalStore(subscribeCustomLines, getCustomLinesSnapshot)
+  const { transactions } = useLedger()
+  const { session } = useAuth()
+  const { showToast } = useToast()
 
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editValue, setEditValue] = useState('')
@@ -26,6 +160,32 @@ export function ManageCategoriesPage() {
 
   const incGroups = incomeLineGroups()
   const expGroups = expenditureLineGroups()
+  const unmappedLines = useMemo(() => {
+    const knownIds = {
+      income: new Set(getMergedIncomeLines(customLines).map((line) => line.id)),
+      expenditure: new Set(getMergedExpenditureLines(customLines).map((line) => line.id)),
+    }
+    const totals = new Map<string, {
+      kind: 'income' | 'expenditure'
+      lineId: string
+      count: number
+      amountMinor: number
+    }>()
+    for (const transaction of transactions) {
+      if (knownIds[transaction.kind].has(transaction.lineId)) continue
+      const key = `${transaction.kind}:${transaction.lineId}`
+      const entry = totals.get(key) ?? {
+        kind: transaction.kind,
+        lineId: transaction.lineId,
+        count: 0,
+        amountMinor: 0,
+      }
+      entry.count += 1
+      entry.amountMinor += transaction.amountMinor
+      totals.set(key, entry)
+    }
+    return Array.from(totals.values())
+  }, [transactions, customLines])
 
   function startEdit(line: LedgerLineDef) {
     setEditingId(line.id)
@@ -117,6 +277,30 @@ export function ManageCategoriesPage() {
       </p>
 
       <div className={styles.wrap}>
+        {unmappedLines.length > 0 && (
+          <section className={styles.unmappedSection} aria-labelledby="unmapped-categories-heading">
+            <h2 id="unmapped-categories-heading" className={styles.columnTitle}>
+              Unmapped transaction categories
+            </h2>
+            <p className={layout.text}>
+              These IDs already have ledger entries, but their category names were missing from synced
+              settings. Add the original label to the existing ID; this keeps the transactions and totals
+              unchanged.
+            </p>
+            {unmappedLines.map((line) => (
+              <UnmappedCategoryEditor
+                key={`${line.kind}:${line.lineId}`}
+                line={line}
+                sections={line.kind === 'income' ? incGroups : expGroups}
+                userId={session?.user.id}
+                onSaved={(savedToCloud) => showToast(
+                  savedToCloud ? 'Category name saved and synced.' : 'Category name saved on this device.',
+                  'success'
+                )}
+              />
+            ))}
+          </section>
+        )}
         <div className={styles.columns}>
         {/* Income Column */}
         <div className={styles.column}>

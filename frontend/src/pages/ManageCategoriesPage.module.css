@@ -169,3 +169,52 @@
 .backLink:hover {
   text-decoration: underline;
 }
+
+.unmappedSection {
+  margin-bottom: 1.5rem;
+  padding: 1rem;
+  border: 1px solid var(--wl-border);
+  border-radius: 8px;
+  background: var(--wl-surface-sunken);
+}
+
+.unmappedItem {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(10rem, 1fr) minmax(10rem, 1fr) auto;
+  align-items: end;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--wl-border);
+  border-radius: 6px;
+  background: var(--wl-surface);
+}
+
+.unmappedMeta {
+  margin: 0;
+  color: var(--wl-text);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.unmappedField {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  color: var(--wl-text);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.unmappedError {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--wl-danger, #a43d3d);
+  font-size: 0.85rem;
+}
+
+@media (max-width: 720px) {
+  .unmappedItem {
+    grid-template-columns: 1fr;
+  }
+}
