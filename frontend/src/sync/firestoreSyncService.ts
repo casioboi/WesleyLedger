@@ -34,6 +34,10 @@ import type { LedgerTransaction } from '../ledger/ledgerTypes'
 import type { ChurchProfile } from '../lib/churchProfileModel'
 import type { CustomLinesPayload } from '../ledger/customLinesStore'
 import type { Quarter } from '../lib/quarters'
+import {
+  fingerprintSettings,
+  fingerprintTransactions,
+} from './ledgerRecoverySnapshot'
 
 // ─── Firestore path helpers ───────────────────────────────────────────────────
 
@@ -61,6 +65,7 @@ export type LedgerSettings = {
   activeQuarter: { year: number; quarter: Quarter }
   griOverrides: Record<string, boolean>
   customLines?: CustomLinesPayload
+  syncMode?: 'firebase-read-only'
 }
 
 // ─── Migration: push existing local blob data into subcollections ─────────────
@@ -197,11 +202,121 @@ export async function fetchAllRemoteTransactions(userId: string): Promise<Ledger
   getDb()
   const snap = await getDocs(txCol(userId))
   const txs: LedgerTransaction[] = []
+  const seenIds = new Set<string>()
   snap.forEach((d) => {
     const tx = parseTx(d.data() as Record<string, unknown>)
-    if (tx) txs.push(tx)
+    if (tx && tx.id === d.id && !seenIds.has(tx.id)) {
+      txs.push(tx)
+      seenIds.add(tx.id)
+    }
   })
   return txs
+}
+
+export async function fetchRemoteRecoveryData(userId: string): Promise<{
+  transactions: LedgerTransaction[]
+  settings: LedgerSettings | null
+  invalidTransactionCount: number
+}> {
+  getDb()
+  const [transactionsSnapshot, settings] = await Promise.all([
+    getDocs(txCol(userId)),
+    fetchRemoteSettings(userId),
+  ])
+  const transactions: LedgerTransaction[] = []
+  const seenIds = new Set<string>()
+  let invalidTransactionCount = 0
+  transactionsSnapshot.forEach((entry) => {
+    const transaction = parseTx(entry.data() as Record<string, unknown>)
+    if (
+      transaction &&
+      transaction.id === entry.id &&
+      !seenIds.has(transaction.id)
+    ) {
+      transactions.push(transaction)
+      seenIds.add(transaction.id)
+    } else {
+      invalidTransactionCount += 1
+    }
+  })
+  return { transactions, settings, invalidTransactionCount }
+}
+
+/**
+ * Replaces one account's transactions only after confirming the cloud still
+ * matches the preview the user reviewed.
+ */
+export async function replaceRemoteLedgerSnapshot(
+  userId: string,
+  transactions: LedgerTransaction[],
+  settings: LedgerSettings,
+  expectedTransactionsFingerprint: string,
+  expectedSettingsFingerprint: string
+): Promise<{ added: number; deleted: number; retained: number }> {
+  getDb()
+  const [remoteTransactionsSnapshot, remoteSettingsSnapshot] = await Promise.all([
+    getDocs(txCol(userId)),
+    getDoc(settingsDoc(userId)),
+  ])
+  const remoteTransactions: LedgerTransaction[] = []
+  const seenRemoteIds = new Set<string>()
+  let invalidRemoteCount = 0
+  remoteTransactionsSnapshot.forEach((entry) => {
+    const transaction = parseTx(entry.data() as Record<string, unknown>)
+    if (
+      transaction &&
+      transaction.id === entry.id &&
+      !seenRemoteIds.has(transaction.id)
+    ) {
+      remoteTransactions.push(transaction)
+      seenRemoteIds.add(transaction.id)
+    } else {
+      invalidRemoteCount += 1
+    }
+  })
+  if (invalidRemoteCount > 0) {
+    throw new Error(
+      `Cloud contains ${invalidRemoteCount} malformed transaction record(s) that are not in the preview. Nothing was replaced.`
+    )
+  }
+  const remoteSettings = remoteSettingsSnapshot.exists()
+    ? remoteSettingsSnapshot.data() as LedgerSettings
+    : null
+  if (
+    fingerprintTransactions(remoteTransactions) !== expectedTransactionsFingerprint ||
+    fingerprintSettings(remoteSettings) !== expectedSettingsFingerprint
+  ) {
+    throw new Error('Cloud data changed after the preview. Reload the preview and download a fresh backup before replacing it.')
+  }
+  if (new Set(transactions.map((transaction) => transaction.id)).size !== transactions.length) {
+    throw new Error('The recovery snapshot contains duplicate transaction IDs.')
+  }
+
+  const nextIds = new Set(transactions.map((transaction) => transaction.id))
+  const existingIds = new Set(remoteTransactionsSnapshot.docs.map((entry) => entry.id))
+  const added = transactions.filter((transaction) => !existingIds.has(transaction.id)).length
+  const retained = transactions.length - added
+
+  for (let offset = 0; offset < transactions.length; offset += 450) {
+    const batch = writeBatch(db!)
+    for (const transaction of transactions.slice(offset, offset + 450)) {
+      batch.set(txDoc(userId, transaction.id), sanitize(transaction))
+    }
+    await batch.commit()
+  }
+
+  const staleDocs = remoteTransactionsSnapshot.docs.filter((entry) => !nextIds.has(entry.id))
+  for (let offset = 0; offset < staleDocs.length; offset += 450) {
+    const batch = writeBatch(db!)
+    for (const entry of staleDocs.slice(offset, offset + 450)) {
+      batch.delete(entry.ref)
+    }
+    await batch.commit()
+  }
+
+  await setDoc(settingsDoc(userId), sanitize(settings))
+
+  return { added, deleted: staleDocs.length, retained }
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -217,7 +332,7 @@ function parseTx(r: Record<string, unknown>): LedgerTransaction | null {
     (r.kind === 'income' || r.kind === 'expenditure') &&
     typeof r.lineId === 'string' &&
     typeof r.amountMinor === 'number' &&
-    Number.isFinite(r.amountMinor) &&
+    Number.isSafeInteger(r.amountMinor) &&
     r.amountMinor >= 0 &&
     typeof r.createdAt === 'string'
   ) {
@@ -226,7 +341,7 @@ function parseTx(r: Record<string, unknown>): LedgerTransaction | null {
       dateIso: r.dateIso,
       kind: r.kind,
       lineId: r.lineId,
-      amountMinor: Math.round(r.amountMinor),
+      amountMinor: r.amountMinor,
       note: typeof r.note === 'string' ? r.note : undefined,
       createdAt: r.createdAt,
     }

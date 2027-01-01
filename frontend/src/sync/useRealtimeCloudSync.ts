@@ -24,7 +24,6 @@ import {
   migrateLocalDataToSubcollections,
   upsertRemoteProfile,
   upsertRemoteSettings,
-  upsertRemoteTransaction,
   type LedgerSettings,
 } from './firestoreSyncService'
 import {
@@ -54,11 +53,32 @@ import {
 import { isProfileComplete } from '../lib/churchProfileModel'
 import { getLocalOwnerUid, prepareLocalStoresForAccount } from './accountLocalState'
 import { parseWesleyLedgerPayloadV1 } from './wesleyLedgerPayload'
+import {
+  isAccountSyncConflicted,
+  isAccountSyncReadOnly,
+  setAccountSyncConflict,
+  setAccountSyncReadOnly,
+} from './accountSyncState'
+import {
+  fingerprintSettings,
+  localTransactionsMatchRemote,
+  mergeCustomLinePayloads,
+} from './ledgerRecoverySnapshot'
 
 /** Flag persisted in localStorage so we only migrate once per device/account. */
 function getMigrationKey(userId: string) {
   return `wesleyLedger.subcollMigrated.v1.${userId}`
 }
+
+export const RETRY_REALTIME_SYNC_EVENT = 'wesleyLedger:retry-realtime-sync'
+
+export class LocalCloudSyncConflictError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'LocalCloudSyncConflictError'
+  }
+}
+
 function isMigrated(userId: string): boolean {
   try {
     return localStorage.getItem(getMigrationKey(userId)) === 'true'
@@ -95,7 +115,7 @@ async function fetchLegacyPayloadIfPresent(userId: string) {
  * Pulls authoritative subcollection data for `userId` and reconciles any
  * offline local writes that belong strictly to `userId`.
  */
-export async function syncAccountNow(userId: string): Promise<void> {
+async function syncAccountNowInternal(userId: string): Promise<void> {
   prepareLocalStoresForAccount(userId)
 
   const [remoteTxs, remoteProfile, remoteSettings] = await Promise.all([
@@ -106,25 +126,37 @@ export async function syncAccountNow(userId: string): Promise<void> {
 
   if (getLocalOwnerUid() !== userId) return
 
+  const firebaseReadOnly = remoteSettings?.syncMode === 'firebase-read-only'
+  setAccountSyncReadOnly(userId, firebaseReadOnly)
+
   const localTxs = getLedgerTransactionsSnapshot()
   const localProfile = getChurchProfileStorageSnapshot()
 
   if (remoteTxs.length > 0) {
-    const remoteIds = new Set(remoteTxs.map((t) => t.id))
-    const localOnly = localTxs.filter((t) => !remoteIds.has(t.id))
-    setLedgerTransactions([...remoteTxs, ...localOnly])
-    for (const tx of localOnly) {
-      await upsertRemoteTransaction(userId, tx)
+    if (!firebaseReadOnly && !localTransactionsMatchRemote(localTxs, remoteTxs)) {
+      throw new LocalCloudSyncConflictError(
+        'This device has transactions that differ from cloud records. Sync was paused without changing either copy. Use the one-time upload from the website that has the correct data.'
+      )
     }
+    setLedgerTransactions(remoteTxs)
+  } else if (firebaseReadOnly) {
+    setLedgerTransactions([])
+  } else if (localTxs.length > 0 && (remoteProfile || remoteSettings || isMigrated(userId))) {
+    throw new LocalCloudSyncConflictError(
+      'This device has transactions but the cloud has none. Sync was paused to avoid uploading an old or incomplete ledger.'
+    )
   } else if (!remoteProfile && !remoteSettings && !isMigrated(userId)) {
     // Only check legacy user_ledger_data/{userId} for THIS exact userId.
     const legacy = await fetchLegacyPayloadIfPresent(userId)
     if (getLocalOwnerUid() !== userId) return
 
     if (legacy) {
-      const legacyIds = new Set(legacy.transactions.map((t) => t.id))
-      const localOnly = localTxs.filter((t) => !legacyIds.has(t.id))
-      const mergedTxs = [...legacy.transactions, ...localOnly]
+      if (!localTransactionsMatchRemote(localTxs, legacy.transactions)) {
+        throw new LocalCloudSyncConflictError(
+          'This device and the legacy cloud ledger differ. Sync was paused without changing either copy.'
+        )
+      }
+      const mergedTxs = legacy.transactions
       const mergedProfile = isProfileComplete(legacy.churchProfile)
         ? legacy.churchProfile
         : (localProfile ?? legacy.churchProfile)
@@ -144,23 +176,15 @@ export async function syncAccountNow(userId: string): Promise<void> {
     }
 
     if (localTxs.length > 0) {
-      await migrateLocalDataToSubcollections(
-        userId,
-        localTxs,
-        localProfile ?? { society: '', circuit: '', diocese: '', updatedAt: '' },
-        collectLocalSettings()
+      throw new LocalCloudSyncConflictError(
+        'This device has transactions but the cloud ledger is empty. Sync was paused to protect both copies.'
       )
-      markMigrated(userId)
-    }
-  } else if (localTxs.length > 0) {
-    for (const tx of localTxs) {
-      await upsertRemoteTransaction(userId, tx)
     }
   }
 
   if (remoteProfile && isProfileComplete(remoteProfile)) {
     applyChurchProfileFromSync(remoteProfile)
-  } else if (localProfile && isProfileComplete(localProfile)) {
+  } else if (!firebaseReadOnly && localProfile && isProfileComplete(localProfile)) {
     await upsertRemoteProfile(userId, localProfile)
   } else if (remoteProfile) {
     applyChurchProfileFromSync(remoteProfile)
@@ -172,9 +196,44 @@ export async function syncAccountNow(userId: string): Promise<void> {
       remoteSettings.activeQuarter.year,
       remoteSettings.activeQuarter.quarter
     )
-    if (remoteSettings.customLines) {
-      setCustomLines(remoteSettings.customLines)
+  }
+
+  if (remoteTxs.length > 0 || remoteSettings) {
+    if (firebaseReadOnly) {
+      setCustomLines(remoteSettings?.customLines ?? {
+        addedIncomeLines: [],
+        addedExpenditureLines: [],
+        renamedLines: {},
+      })
+    } else {
+      const localSettings = collectLocalSettings()
+      const settingsToApply: LedgerSettings = {
+        ...(remoteSettings ?? localSettings),
+        customLines: mergeCustomLinePayloads(
+          remoteSettings?.customLines,
+          localSettings.customLines
+        ),
+      }
+      if (
+        !remoteSettings ||
+        fingerprintSettings(remoteSettings) !== fingerprintSettings(settingsToApply)
+      ) {
+        await upsertRemoteSettings(userId, settingsToApply)
+      }
+      if (settingsToApply.customLines) setCustomLines(settingsToApply.customLines)
     }
+  }
+}
+
+export async function syncAccountNow(userId: string): Promise<void> {
+  try {
+    await syncAccountNowInternal(userId)
+    if (getLocalOwnerUid() === userId) setAccountSyncConflict(userId, false)
+  } catch (error) {
+    if (error instanceof LocalCloudSyncConflictError) {
+      setAccountSyncConflict(userId, true)
+    }
+    throw error
   }
 }
 
@@ -209,6 +268,7 @@ export function useRealtimeCloudSync() {
 
     const scheduleSettingsUpload = () => {
       if (suppressWriteThrough || !syncReady || cancelled) return
+      if (isAccountSyncReadOnly(activeUserId)) return
       if (getLocalOwnerUid() !== activeUserId) return
       if (settingsTimer) clearTimeout(settingsTimer)
       settingsTimer = setTimeout(() => {
@@ -222,24 +282,32 @@ export function useRealtimeCloudSync() {
       syncStarted = true
 
       suppressWriteThrough = true
+      let initialSyncSucceeded = false
       try {
         await syncAccountNow(activeUserId)
+        initialSyncSucceeded = true
       } catch (e) {
         console.error('[realtimeSync] Initial pull failed (offline?):', e)
       } finally {
         suppressWriteThrough = false
       }
 
+      if (!initialSyncSucceeded) {
+        syncStarted = false
+        return
+      }
       if (cancelled || getLocalOwnerUid() !== activeUserId) return
       syncReady = true
 
       unsubscribeTxs = subscribeRemoteTransactions(activeUserId, (remoteTxs) => {
         if (cancelled || getLocalOwnerUid() !== activeUserId) return
+        if (isAccountSyncConflicted(activeUserId)) return
         setLedgerTransactions(remoteTxs)
       })
 
       unsubProfile = subscribeChurchProfileStore(() => {
         if (suppressWriteThrough || !syncReady || cancelled) return
+        if (isAccountSyncReadOnly(activeUserId)) return
         if (getLocalOwnerUid() !== activeUserId) return
         const profile = getChurchProfileStorageSnapshot()
         if (profile && isProfileComplete(profile)) {
@@ -251,6 +319,14 @@ export function useRealtimeCloudSync() {
       unsubQuarter = subscribeActiveQuarter(scheduleSettingsUpload)
       unsubCustomLines = subscribeCustomLines(scheduleSettingsUpload)
     }
+
+    const retrySync = () => {
+      if (!syncReady && !cancelled) {
+        syncStarted = false
+        void startSync()
+      }
+    }
+    window.addEventListener(RETRY_REALTIME_SYNC_EVENT, retrySync)
 
     const maybeStartSync = () => {
       if (cancelled || syncStarted) return
@@ -287,6 +363,7 @@ export function useRealtimeCloudSync() {
 
     return () => {
       cancelled = true
+      window.removeEventListener(RETRY_REALTIME_SYNC_EVENT, retrySync)
       unsubMetadata()
       if (unsubscribeTxs) unsubscribeTxs()
       if (unsubProfile) unsubProfile()

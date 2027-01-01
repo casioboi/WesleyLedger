@@ -27,6 +27,10 @@ import {
   upsertRemoteTransaction,
   deleteRemoteTransaction,
 } from '../sync/firestoreSyncService'
+import {
+  isAccountSyncConflicted,
+  isAccountSyncReadOnly,
+} from '../sync/accountSyncState'
 
 function newTxId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -100,7 +104,9 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
       const prev = getLedgerTransactionsSnapshot()
       setLedgerTransactions([...prev, tx])
       // Write-through to Firestore (queued offline, synced when online)
-      if (userId) upsertRemoteTransaction(userId, tx).catch(() => {})
+      if (userId && !isAccountSyncConflicted(userId) && !isAccountSyncReadOnly(userId)) {
+        upsertRemoteTransaction(userId, tx).catch(() => {})
+      }
     },
     [userId]
   )
@@ -109,7 +115,9 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     const prev = getLedgerTransactionsSnapshot()
     setLedgerTransactions(prev.filter((t) => t.id !== id))
     // Delete from Firestore (queued offline, synced when online)
-    if (userId) deleteRemoteTransaction(userId, id).catch(() => {})
+    if (userId && !isAccountSyncConflicted(userId) && !isAccountSyncReadOnly(userId)) {
+      deleteRemoteTransaction(userId, id).catch(() => {})
+    }
   }, [userId])
 
   const archiveTransaction = useCallback((id: string) => {
@@ -121,7 +129,9 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     const archivedPrev = getArchivedLedgerTransactionsSnapshot()
     setArchivedLedgerTransactions([{ ...found, archivedAt: new Date().toISOString() }, ...archivedPrev])
     // Remove from active transactions in Firestore
-    if (userId) deleteRemoteTransaction(userId, id).catch(() => {})
+    if (userId && !isAccountSyncConflicted(userId) && !isAccountSyncReadOnly(userId)) {
+      deleteRemoteTransaction(userId, id).catch(() => {})
+    }
     return true
   }, [userId])
 
@@ -150,7 +160,9 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     } else {
       setLedgerTransactions([...activePrev, restored])
     }
-    if (userId) upsertRemoteTransaction(userId, restored).catch(() => {})
+    if (userId && !isAccountSyncConflicted(userId) && !isAccountSyncReadOnly(userId)) {
+      upsertRemoteTransaction(userId, restored).catch(() => {})
+    }
     return true
   }, [userId])
 

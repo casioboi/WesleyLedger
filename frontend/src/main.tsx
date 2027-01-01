@@ -11,8 +11,23 @@ if (import.meta.env.VITE_DISABLE_SW === '1') {
     })
   }
 } else if ('serviceWorker' in navigator) {
+  const hadController = Boolean(navigator.serviceWorker.controller)
+  let refreshing = false
+  if (hadController) {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (refreshing) return
+      refreshing = true
+      window.location.reload()
+    })
+  }
+
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {})
+    navigator.serviceWorker
+      .register('/sw.js', { updateViaCache: 'none' })
+      .then((registration) => registration.update())
+      .catch((error: unknown) => {
+        console.warn('[serviceWorker] Registration or update check failed:', error)
+      })
   })
 }
 

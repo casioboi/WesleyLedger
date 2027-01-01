@@ -1,7 +1,11 @@
 import { useState } from 'react'
 import { useAuth } from '../context/useAuth'
 import { useToast } from '../context/ToastContext'
-import { syncAccountNow } from '../sync/useRealtimeCloudSync'
+import {
+  RETRY_REALTIME_SYNC_EVENT,
+  syncAccountNow,
+} from '../sync/useRealtimeCloudSync'
+import { OneTimeWebsiteUploadSection } from './OneTimeWebsiteUploadSection'
 import pageStyles from '../pages/PlaceholderPage.module.css'
 import local from '../pages/SettingsPage.module.css'
 
@@ -39,6 +43,7 @@ export function CloudAccountSection() {
     setBusy(true)
     try {
       await syncAccountNow(uid)
+      window.dispatchEvent(new Event(RETRY_REALTIME_SYNC_EVENT))
       showToast('Cloud sync finished. Your ledger matches the server for this account.', 'success')
     } catch (e) {
       console.error('Sync now failed', e)
@@ -67,7 +72,7 @@ export function CloudAccountSection() {
     if (error) showToast(error.message, 'error')
     else {
       showToast(
-        'Check your email to confirm your account if required, then sign in. Local data will upload after login.',
+        'Check your email to confirm your account if required, then sign in to sync your ledger.',
         'info'
       )
       setPassword('')
@@ -87,8 +92,8 @@ export function CloudAccountSection() {
         Cloud account &amp; sync
       </h2>
       <p className={local.profileHint}>
-        Sign in on a replacement device to restore your ledger, church profile, and GRI settings. Day-to-day entry still
-        works offline; changes upload when you are online.
+        Day-to-day entry works offline. Firebase normally syncs changes when online; after the one-time website upload below,
+        Firebase becomes read-only and is the source of truth.
       </p>
 
       {!configured ? (
@@ -98,19 +103,22 @@ export function CloudAccountSection() {
       ) : loading ? (
         <p className={local.profileHint}>Loading session…</p>
       ) : session ? (
-        <div className={local.cloudSignedIn}>
-          <p className={local.cloudEmail}>
-            Signed in as <strong>{session.user.email ?? session.user.id}</strong>
-          </p>
-          <div className={local.cloudActions}>
-            <button type="button" className={local.saveBtn} disabled={busy} onClick={onSyncNow}>
-              Sync now
-            </button>
-            <button type="button" className={local.resetBtn} disabled={busy} onClick={onSignOut}>
-              Sign out
-            </button>
+        <>
+          <div className={local.cloudSignedIn}>
+            <p className={local.cloudEmail}>
+              Signed in as <strong>{session.user.email ?? session.user.id}</strong>
+            </p>
+            <div className={local.cloudActions}>
+              <button type="button" className={local.saveBtn} disabled={busy} onClick={onSyncNow}>
+                Sync now
+              </button>
+              <button type="button" className={local.resetBtn} disabled={busy} onClick={onSignOut}>
+                Sign out
+              </button>
+            </div>
           </div>
-        </div>
+          <OneTimeWebsiteUploadSection userId={session.user.id} />
+        </>
       ) : (
         <form className={local.cloudForm} onSubmit={onSignIn}>
           <label className={local.cloudLabel}>

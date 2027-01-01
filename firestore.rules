@@ -20,6 +20,16 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users_metadata/$(userId)).data.get('approved', true) == true;
     }
 
+    function isFirebaseReadOnly(userId) {
+      let ledgerSettings = /databases/$(database)/documents/users/$(userId)/settings/ledger;
+      return exists(ledgerSettings)
+        && get(ledgerSettings).data.get('syncMode', '') == 'firebase-read-only';
+    }
+
+    function canWriteUserData(userId) {
+      return isOwner(userId) && isApprovedUser(userId) && !isFirebaseReadOnly(userId);
+    }
+
     function canAccessUserData(userId) {
       return isAdmin() || (isOwner(userId) && isApprovedUser(userId));
     }
@@ -45,28 +55,28 @@ service cloud.firestore {
 
       match /transactions/{txId} {
         allow read:   if canAccessUserData(userId);
-        allow create: if canAccessUserData(userId) && isOwner(userId) && validTransaction();
-        allow update: if canAccessUserData(userId) && isOwner(userId) && validTransaction();
-        allow delete: if canAccessUserData(userId) && isOwner(userId);
+        allow create: if canWriteUserData(userId) && validTransaction();
+        allow update: if canWriteUserData(userId) && validTransaction();
+        allow delete: if canWriteUserData(userId);
       }
 
       match /profile/{doc} {
         allow read: if canAccessUserData(userId);
-        allow create, update: if canAccessUserData(userId) && isOwner(userId) && validProfile();
-        allow delete: if canAccessUserData(userId) && isOwner(userId);
+        allow create, update: if canWriteUserData(userId) && validProfile();
+        allow delete: if canWriteUserData(userId);
       }
 
       match /settings/{doc} {
         allow read: if canAccessUserData(userId);
-        allow create, update: if canAccessUserData(userId) && isOwner(userId);
-        allow delete: if canAccessUserData(userId) && isOwner(userId);
+        allow create, update: if canWriteUserData(userId);
+        allow delete: if canWriteUserData(userId);
       }
     }
 
     // ─── LEGACY: single-blob collection (kept for old clients during rollout) ─
     match /user_ledger_data/{userId} {
       allow read: if canAccessUserData(userId);
-      allow create, update, delete: if canAccessUserData(userId) && isOwner(userId);
+      allow create, update, delete: if canWriteUserData(userId);
     }
 
     // ─── Other existing collections ───────────────────────────────────────────

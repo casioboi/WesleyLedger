@@ -44,26 +44,22 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  if (url.pathname === '/' || url.pathname.endsWith('.html')) {
-    event.respondWith(
-      caches.match(request).then((response) => {
-        if (response) return response
-        return fetch(request)
-          .then((response) => {
-            if (!response || response.status !== 200 || response.type !== 'basic') {
-              return response
-            }
-            const responseToCache = response.clone()
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(request, responseToCache)
-            })
-            return response
-          })
-          .catch(() => {
-            return caches.match(request).then((r) => r || new Response('Offline', { status: 503 }))
-          })
-      })
-    )
+  if (request.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html')) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME)
+      try {
+        const response = await fetch(request, { cache: 'no-store' })
+        if (response && response.status === 200 && response.type === 'basic') {
+          await cache.put(request, response.clone())
+        }
+        return response
+      } catch {
+        const cached = await caches.match(request) ||
+          await caches.match('/index.html') ||
+          await caches.match('/')
+        return cached || new Response('Offline', { status: 503 })
+      }
+    })())
   } else {
     event.respondWith(
       caches.match(request).then((response) => {
