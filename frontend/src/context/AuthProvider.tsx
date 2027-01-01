@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Network } from '@capacitor/network'
 import {
   getAuth,
@@ -11,9 +11,12 @@ import {
 } from 'firebase/auth'
 import { doc, getDoc, getFirestore, setDoc } from 'firebase/firestore'
 import { app, firebaseConfigured } from '../firebase'
+import {
+  OFFLINE_SESSION_KEY,
+  clearLocalStoresOnSignOut,
+  prepareLocalStoresForAccount,
+} from '../sync/accountLocalState'
 import { AuthContext, type UserSession } from './authContext'
-
-const OFFLINE_SESSION_KEY = 'wesleyledger_offline_session'
 
 function toUserSession(user: User | null): UserSession | null {
   if (!user) return null
@@ -55,6 +58,7 @@ function ensureAccountRecord(user: User): Promise<void> {
       email: user.email ?? '',
       displayName: user.displayName ?? user.email?.split('@')[0] ?? 'WesleyLedger user',
       createdAt: new Date().toISOString(),
+      approved: false,
     })
   })()
   pendingAccountRecords.set(user.uid, write)
@@ -64,6 +68,7 @@ function ensureAccountRecord(user: User): Promise<void> {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<UserSession | null>(null)
   const [loading, setLoading] = useState(true)
+  const pendingNewSignupRef = useRef(false)
 
   useEffect(() => {
     if (!app) {
@@ -78,7 +83,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const cached = localStorage.getItem(OFFLINE_SESSION_KEY)
       if (!status.connected && cached) {
         try {
-          setSession(JSON.parse(cached) as UserSession)
+          const parsed = JSON.parse(cached) as UserSession
+          if (parsed?.user?.id) {
+            prepareLocalStoresForAccount(parsed.user.id)
+          }
+          setSession(parsed)
         } catch {
           setSession(null)
         }
@@ -91,6 +100,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       const currentSession = toUserSession(user)
       if (currentSession && user) {
+        const isNewAccount = pendingNewSignupRef.current
+        prepareLocalStoresForAccount(user.uid, { isNewAccount })
         localStorage.setItem(OFFLINE_SESSION_KEY, JSON.stringify(currentSession))
         setSession(currentSession)
         void ensureAccountRecord(user).catch((error) => {
@@ -100,6 +111,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         Network.getStatus().then((status) => {
           if (status.connected) {
             localStorage.removeItem(OFFLINE_SESSION_KEY)
+            clearLocalStoresOnSignOut()
             setSession(null)
           }
         })
@@ -116,6 +128,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const auth = getAuth(app)
       const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password)
+      prepareLocalStoresForAccount(userCredential.user.uid)
       await ensureAccountRecord(userCredential.user)
       const currentSession = toUserSession(userCredential.user)
       if (currentSession) {
@@ -130,9 +143,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signUpWithEmail = useCallback(async (email: string, password: string) => {
     if (!app) return { error: configurationError('Cloud sign-up'), session: null }
 
+    pendingNewSignupRef.current = true
     try {
       const auth = getAuth(app)
       const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password)
+      prepareLocalStoresForAccount(userCredential.user.uid, { isNewAccount: true })
       await ensureAccountRecord(userCredential.user)
       const currentSession = toUserSession(userCredential.user)
       if (currentSession) {
@@ -141,6 +156,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { error: null, session: currentSession }
     } catch (error) {
       return { error: new Error(authErrorMessage(error)), session: null }
+    } finally {
+      pendingNewSignupRef.current = false
     }
   }, [])
 
@@ -149,6 +166,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const auth = getAuth(app)
     localStorage.removeItem(OFFLINE_SESSION_KEY)
+    clearLocalStoresOnSignOut()
     await firebaseSignOut(auth)
     setSession(null)
   }, [])

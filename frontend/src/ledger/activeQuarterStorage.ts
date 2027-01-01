@@ -39,3 +39,12 @@ export function saveActiveQuarter(year: number, quarter: Quarter) {
   }
   listeners.forEach((l) => l())
 }
+
+export function resetActiveQuarterToDefault() {
+  try {
+    window.localStorage.removeItem(KEY)
+  } catch {
+    /* ignore */
+  }
+  listeners.forEach((l) => l())
+}

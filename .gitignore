@@ -1,7 +1,9 @@
 node_modules/
 package-lock.json
+!/functions/package-lock.json
 *.log
 dist/
+/functions/lib/
 .env
 .env.local
 .DS_Store

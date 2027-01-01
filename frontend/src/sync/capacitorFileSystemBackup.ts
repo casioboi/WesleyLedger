@@ -6,13 +6,19 @@ import { Share } from '@capacitor/share'
  * Creates a physical backup file on the device's Documents folder.
  * This ensures data is safely written outside the app's internal sandbox.
  */
-export async function createLocalDeviceBackup(state: any, isManualExport = false) {
+type DeviceBackupState = {
+  userId?: string
+  [key: string]: unknown
+}
+
+export async function createLocalDeviceBackup(state: DeviceBackupState, isManualExport = false) {
   if (!Capacitor.isNativePlatform()) return
 
   try {
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
-    // For auto-backups, we overwrite "latest_backup.json". For manual exports, we create a timestamped file.
-    const fileName = isManualExport ? `backup_${timestamp}.json` : 'latest_backup.json'
+    // For auto-backups, keep per-account backup files so multiple accounts don't overwrite each other.
+    const ownerSuffix = typeof state?.userId === 'string' && state.userId.trim() ? `_${state.userId.trim()}` : ''
+    const fileName = isManualExport ? `backup_${timestamp}.json` : `latest_backup${ownerSuffix}.json`
     const path = `WesleyLedger/Backups/${fileName}`
 
     // We serialize the entire state (transactions, profile, settings)

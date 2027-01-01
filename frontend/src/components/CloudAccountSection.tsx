@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useAuth } from '../context/useAuth'
 import { useToast } from '../context/ToastContext'
-import { integrateRemoteLedgerThenPush } from '../sync/firebaseLedgerSync'
+import { syncAccountNow } from '../sync/useRealtimeCloudSync'
 import pageStyles from '../pages/PlaceholderPage.module.css'
 import local from '../pages/SettingsPage.module.css'
 
@@ -38,7 +38,7 @@ export function CloudAccountSection() {
     }
     setBusy(true)
     try {
-      await integrateRemoteLedgerThenPush(uid)
+      await syncAccountNow(uid)
       showToast('Cloud sync finished. Your ledger matches the server for this account.', 'success')
     } catch (e) {
       console.error('Sync now failed', e)
@@ -78,7 +78,7 @@ export function CloudAccountSection() {
     setBusy(true)
     await signOut()
     setBusy(false)
-    showToast('Signed out. This device keeps working offline with local data.', 'info')
+    showToast('Signed out. Local account data cleared from this device.', 'info')
   }
 
   return (

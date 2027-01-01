@@ -6,18 +6,20 @@ The admin console uses the signed-in Firebase account plus an administrator memb
 
 In Firebase Console, open **Authentication → Sign-in method** and enable **Email/Password**. Create or use your own account in WesleyLedger so Firebase Authentication has a user record for you.
 
-## 2. Deploy the Firestore rules
+## 2. Deploy the Firestore rules and admin functions
 
 From the repository root, authenticate the Firebase CLI and deploy the rules to the same project configured in the app:
 
 ```powershell
 firebase login
-firebase deploy --only firestore:rules --project YOUR_FIREBASE_PROJECT_ID
+firebase deploy --only firestore:rules,functions --project YOUR_FIREBASE_PROJECT_ID
 ```
 
 Replace `YOUR_FIREBASE_PROJECT_ID` with the Firebase project ID used by `VITE_FIREBASE_PROJECT_ID`. Review the Firebase CLI deployment summary and confirm the correct project before accepting the deployment.
 
-The rules allow a signed-in user to create their own basic `users_metadata/{uid}` account record, let admins list account records and subscriptions, and restrict subscription writes and admin membership changes to the project owner through Firebase Console.
+The first Cloud Functions deployment requires the Firebase project to use the **Blaze** billing plan. The functions run on Node.js 22. Install the dependencies in `functions/` with `npm install --prefix functions` before deployment if the Firebase CLI reports that the functions dependencies are missing.
+
+The rules let admins read account and ledger data while keeping account creation, profile updates, subscription changes, and audit-log writes in trusted backend functions. Admins cannot directly edit or delete ledger records through Firestore.
 
 ## 3. Add your first administrator
 
@@ -29,9 +31,15 @@ The rules allow a signed-in user to create their own basic `users_metadata/{uid}
 
 Membership is based on the existence of `admins/{your-uid}`. Do not put admin membership in `users_metadata`; users cannot modify the `admins` collection through the app. Firebase Console project access is required to add or remove administrators.
 
-## 4. Confirm a customer's payment and grant access
+## 4. Manage accounts and confirm payments
 
-Customers create an account and sign in with the same email they will give you when paying. Their account record appears in the console after their first successful online sign-in. Search by email, choose the period paid for, and select **Confirm payment & grant**. The console records the granting admin and the update time, and the customer’s app unlocks after the subscription update reaches Firestore.
+New users who register in the app are created as inactive and cannot access the app or their ledger until an administrator approves them. The inactive screen asks the user to contact the administrator for activation. In the account list, use **Approve account** for users marked **Pending**; approval is audited and takes effect immediately.
+
+Use **Create account** to create a Firebase Authentication account and metadata/profile records. Newly created accounts remain pending until an administrator uses **Approve account** in the account list. WesleyLedger sends the user a password-setup email; admins never choose or see a user's password. Existing users can receive a reset email from their account row. Profile details include display name, society, circuit, and diocese. These actions require the callable Cloud Functions to be deployed.
+
+Select **View details** on an account to see its profile and read-only ledger records. The console reads the current per-transaction storage and falls back to the legacy ledger blob. Ledger corrections are intentionally not available in this console.
+
+For subscription access, choose the period paid for and select **Confirm payment & grant**. The console records the granting admin and update time, and the customer’s app unlocks after the subscription update reaches Firestore.
 
 The selected term extends from the later of today or the account's current expiry. **Suspend** blocks an active account without deleting its payment or expiry information. Accounts with no subscription are treated as awaiting activation, and the app blocks access if it cannot verify subscription status.
 
@@ -39,6 +47,8 @@ The selected term extends from the later of today or the account's current expir
 
 - A normal signed-in account opening `/admin` should be sent back to the app and should not be able to list account records or change subscription documents.
 - Your admin account should see registered accounts and be able to grant and suspend access.
+- A newly registered user should see the inactive approval screen and be unable to read or change account data until approved.
+- Approving that user in the admin console should unlock the user workspace without requiring a new sign-in.
 - A customer without a subscription, or with an expired or suspended subscription, should see the access restriction screen after reaching the app.
 - After granting access, the customer should see the app unlock without needing a reinstall or a new account.
 

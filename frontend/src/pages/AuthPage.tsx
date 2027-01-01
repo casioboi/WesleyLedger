@@ -5,7 +5,6 @@ import { useAuth } from '../context/useAuth'
 import { useToast } from '../context/ToastContext'
 import { useChurchProfile } from '../context/useChurchProfile'
 import { ThemeToggle } from '../components/ThemeToggle'
-import { forcePullFromCloud } from '../sync/firebaseLedgerSync'
 import { app } from '../firebase'
 import { getPortalAccess } from '../lib/portalAccess'
 import styles from './AuthPage.module.css'
@@ -16,16 +15,16 @@ export function AuthPage() {
   const targetPath = (location.state as { from?: { pathname: string } })?.from?.pathname || '/app'
   const hasRequestedTarget = Boolean((location.state as { from?: { pathname: string } })?.from?.pathname)
   const { session, loading, signInWithEmail, signUpWithEmail, resetPassword } = useAuth()
-  const { saveProfile, profile } = useChurchProfile()
+  const { saveProfile } = useChurchProfile()
   const { showToast } = useToast()
 
   const [mode, setMode] = useState<'signIn' | 'signUp' | 'reset'>('signIn')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [society, setSociety] = useState(profile.society)
-  const [circuit, setCircuit] = useState(profile.circuit)
-  const [diocese, setDiocese] = useState(profile.diocese)
+  const [society, setSociety] = useState('')
+  const [circuit, setCircuit] = useState('')
+  const [diocese, setDiocese] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -74,15 +73,7 @@ export function AuthPage() {
         setError(signInError.message)
         return
       }
-      // Pull cloud data immediately on login before navigating
       const uid = signInSession?.user.id
-      if (uid) {
-        try {
-          await forcePullFromCloud(uid)
-        } catch {
-          // Non-fatal: data will sync in background
-        }
-      }
       try {
         const destination = await destinationFor(uid ?? '')
         showToast('Signed in successfully.', 'success')
@@ -128,7 +119,7 @@ export function AuthPage() {
     saveProfile({ society: trimmedSociety, circuit: trimmedCircuit, diocese: trimmedDiocese })
 
     if (signUpSession) {
-      showToast('Account created and signed in. Loading your dashboard...', 'success')
+      showToast('Account created. Activation is pending administrator approval.', 'success')
       navigate('/app', { replace: true })
       return
     }

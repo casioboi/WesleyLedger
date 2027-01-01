@@ -79,6 +79,17 @@ export function applyChurchProfileFromSync(profile: ChurchProfile) {
   persist(profile)
 }
 
+/** Clear stored profile (e.g. on sign-out or account switch). */
+export function clearChurchProfileStorage() {
+  cached = null
+  try {
+    window.localStorage.removeItem(STORAGE_KEY)
+  } catch {
+    /* ignore */
+  }
+  listeners.forEach((l) => l())
+}
+
 export function getChurchProfileStorageSnapshot(): ChurchProfile | null {
   return cached
 }

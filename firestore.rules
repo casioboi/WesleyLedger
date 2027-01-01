@@ -15,6 +15,15 @@ service cloud.firestore {
       return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
+    function isApprovedUser(userId) {
+      return exists(/databases/$(database)/documents/users_metadata/$(userId))
+        && get(/databases/$(database)/documents/users_metadata/$(userId)).data.get('approved', true) == true;
+    }
+
+    function canAccessUserData(userId) {
+      return isAdmin() || (isOwner(userId) && isApprovedUser(userId));
+    }
+
     // ─── Admins collection ────────────────────────────────────────────────────
     match /admins/{userId} {
       allow get: if isOwner(userId);
@@ -32,32 +41,32 @@ service cloud.firestore {
 
     match /users/{userId} {
       // The parent document itself (not used for data, just for structuring)
-      allow read, write: if isOwner(userId) || isAdmin();
+      allow read, write: if canAccessUserData(userId);
 
       match /transactions/{txId} {
-        allow read:   if isOwner(userId) || isAdmin();
-        allow create: if isOwner(userId) && validTransaction();
-        allow update: if isOwner(userId) && validTransaction();
-        allow delete: if isOwner(userId) || isAdmin();
+        allow read:   if canAccessUserData(userId);
+        allow create: if canAccessUserData(userId) && isOwner(userId) && validTransaction();
+        allow update: if canAccessUserData(userId) && isOwner(userId) && validTransaction();
+        allow delete: if canAccessUserData(userId) && isOwner(userId);
       }
 
       match /profile/{doc} {
-        allow read:         if isOwner(userId) || isAdmin();
-        allow create, update: if isOwner(userId) && validProfile();
-        allow delete:       if isOwner(userId) || isAdmin();
+        allow read: if canAccessUserData(userId);
+        allow create, update: if canAccessUserData(userId) && isOwner(userId) && validProfile();
+        allow delete: if canAccessUserData(userId) && isOwner(userId);
       }
 
       match /settings/{doc} {
-        allow read:         if isOwner(userId) || isAdmin();
-        allow create, update: if isOwner(userId);
-        allow delete:       if isOwner(userId) || isAdmin();
+        allow read: if canAccessUserData(userId);
+        allow create, update: if canAccessUserData(userId) && isOwner(userId);
+        allow delete: if canAccessUserData(userId) && isOwner(userId);
       }
     }
 
     // ─── LEGACY: single-blob collection (kept for old clients during rollout) ─
     match /user_ledger_data/{userId} {
-      allow read, delete: if isOwner(userId) || isAdmin();
-      allow create, update: if isOwner(userId) || isAdmin();
+      allow read: if canAccessUserData(userId);
+      allow create, update, delete: if canAccessUserData(userId) && isOwner(userId);
     }
 
     // ─── Other existing collections ───────────────────────────────────────────
@@ -65,23 +74,24 @@ service cloud.firestore {
       allow get: if isOwner(userId) || isAdmin();
       allow list: if isAdmin();
       allow create: if isOwner(userId)
-        && request.resource.data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt'])
-        && request.resource.data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt', 'approved'])
+        && request.resource.data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'approved'])
         && request.resource.data.uid == userId
         && request.resource.data.email is string
         && request.resource.data.displayName is string
-        && request.resource.data.createdAt is string;
+        && request.resource.data.createdAt is string
+        && request.resource.data.approved == false;
       allow update, delete: if false;
     }
 
     match /subscriptions/{userId} {
-      allow read:  if isOwner(userId) || isAdmin();
-      allow write: if isAdmin(); // Only admins can modify subscriptions
+      allow read:  if canAccessUserData(userId);
+      allow write: if false; // Updated through trusted, audited backend functions only
     }
 
     match /activity_logs/{logId} {
-      allow create:            if isSignedIn();
-      allow read, update, delete: if isAdmin();
+      allow read: if isAdmin();
+      allow write: if false; // Written by trusted backend functions only
     }
 
     // ─── Default deny ─────────────────────────────────────────────────────────

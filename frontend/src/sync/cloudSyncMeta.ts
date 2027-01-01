@@ -44,3 +44,11 @@ export function writeLastIntegratedRemoteAt(userId: string, iso: string) {
   s.byUser[userId] = { lastIntegratedRemoteAt: iso }
   writeAll(s)
 }
+
+export function clearCloudSyncMeta() {
+  try {
+    window.localStorage.removeItem(KEY)
+  } catch {
+    /* ignore */
+  }
+}

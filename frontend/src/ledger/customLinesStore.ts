@@ -59,3 +59,13 @@ export function setCustomLines(next: CustomLinesPayload) {
 export function updateCustomLines(updater: (prev: CustomLinesPayload) => CustomLinesPayload) {
   setCustomLines(updater(cached))
 }
+
+export function resetCustomLinesToDefaults() {
+  cached = defaultPayload()
+  try {
+    window.localStorage.removeItem(STORAGE_KEY)
+  } catch {
+    /* ignore */
+  }
+  listeners.forEach((l) => l())
+}

@@ -45,8 +45,8 @@ export default function App() {
         <Routes>
           <Route path="/" element={<SplashScreen />} />
           <Route path="/auth" element={<AuthPage />} />
-          <Route path="/setup" element={<ChurchProfileSetupPage />} />
           <Route element={<RequireAuth />}>
+            <Route path="/setup" element={<ChurchProfileSetupPage />} />
             <Route path="/portal-choice" element={<PortalChoicePage />} />
           </Route>
           <Route path="/admin" element={<RequireAuth />}>

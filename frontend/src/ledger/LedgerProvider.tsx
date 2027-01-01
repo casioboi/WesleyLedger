@@ -67,10 +67,12 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
+    if (!userId) return
     // Debounce physical backups by 5 seconds to avoid excessive native file writes
     const timer = setTimeout(() => {
       import('../sync/capacitorFileSystemBackup').then(m => {
         m.createLocalDeviceBackup({
+          userId,
           transactions,
           archivedTransactions,
           year,
@@ -79,7 +81,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
       })
     }, 5000)
     return () => clearTimeout(timer)
-  }, [transactions, archivedTransactions, year, quarter])
+  }, [userId, transactions, archivedTransactions, year, quarter])
 
 
   const setQuarter = useCallback((y: number, q: Quarter) => {
@@ -128,37 +130,29 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     const found = archivedPrev.find((t) => t.id === id)
     if (!found) return false
 
+    const restored: LedgerTransaction = {
+      id: found.id,
+      dateIso: found.dateIso,
+      kind: found.kind,
+      lineId: found.lineId,
+      amountMinor: found.amountMinor,
+      note: found.note,
+      createdAt: found.createdAt,
+    }
+
     setArchivedLedgerTransactions(archivedPrev.filter((t) => t.id !== id))
     const activePrev = getLedgerTransactionsSnapshot()
     const existingIndex = activePrev.findIndex((t) => t.id === id)
     if (existingIndex >= 0) {
       const next = [...activePrev]
-      next[existingIndex] = {
-        id: found.id,
-        dateIso: found.dateIso,
-        kind: found.kind,
-        lineId: found.lineId,
-        amountMinor: found.amountMinor,
-        note: found.note,
-        createdAt: found.createdAt,
-      }
+      next[existingIndex] = restored
       setLedgerTransactions(next)
-      return true
+    } else {
+      setLedgerTransactions([...activePrev, restored])
     }
-    setLedgerTransactions([
-      ...activePrev,
-      {
-        id: found.id,
-        dateIso: found.dateIso,
-        kind: found.kind,
-        lineId: found.lineId,
-        amountMinor: found.amountMinor,
-        note: found.note,
-        createdAt: found.createdAt,
-      },
-    ])
+    if (userId) upsertRemoteTransaction(userId, restored).catch(() => {})
     return true
-  }, [])
+  }, [userId])
 
   const clearArchivedTransactions = useCallback(() => {
     setArchivedLedgerTransactions([])

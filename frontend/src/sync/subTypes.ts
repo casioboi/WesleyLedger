@@ -18,6 +18,7 @@ export interface UserMetadata {
   email: string;
   displayName: string;
   createdAt: string;
+  approved?: boolean;
   role?: 'user' | 'admin';
   status?: 'active' | 'halted' | 'suspended';
   lastLoginAt?: string;
@@ -27,10 +28,10 @@ export interface UserMetadata {
 
 export interface ActivityLog {
   id?: string;
-  userId: string;
-  email: string;
+  actorUid: string;
+  targetUserId: string;
   action: string;
-  details: string;
+  details: Record<string, unknown>;
   timestamp: string;
-  deviceInfo: string;
+  createdAt?: unknown;
 }
