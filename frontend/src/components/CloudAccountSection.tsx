@@ -93,7 +93,7 @@ export function CloudAccountSection() {
       </h2>
       <p className={local.profileHint}>
         Day-to-day entry works offline. Firebase normally syncs changes when online; after the one-time website upload below,
-        Firebase becomes read-only and is the source of truth.
+        existing Firebase records are protected, while new transactions can still be appended.
       </p>
 
       {!configured ? (

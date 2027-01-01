@@ -223,8 +223,9 @@ export function OneTimeWebsiteUploadSection({ userId }: { userId: string }) {
       <h2 id="one-time-upload-heading" className={styles.profileTitle}>One-time website upload</h2>
       <p className={styles.profileHint}>
         This uploads the ledger currently loaded in this hosted browser to Firebase, replaces this
-        account’s cloud transactions and ledger settings, then locks sync to read from Firebase only.
-        Use the Incognito tab showing the correct data. Localhost is blocked.
+        account’s cloud transactions and ledger settings, then protects existing Firebase records from
+        edits or deletes while allowing new entries to be appended. Use the Incognito tab showing the
+        correct data. Localhost is blocked.
       </p>
       <div className={styles.cloudActions}>
         <button type="button" className={styles.saveBtn} disabled={busy} onClick={() => void previewThisWebsite()}>
@@ -258,8 +259,8 @@ export function OneTimeWebsiteUploadSection({ userId }: { userId: string }) {
           )}
           {cloudPreview.settings?.syncMode === 'firebase-read-only' && (
             <p role="alert">
-              This Firebase account is already read-only. The one-time upload cannot be run again
-              from the website.
+              This Firebase account is already in append-only mode. The one-time upload cannot be run
+              again from the website.
             </p>
           )}
           {unmappedLineIds.length > 0 && (
@@ -287,7 +288,7 @@ export function OneTimeWebsiteUploadSection({ userId }: { userId: string }) {
                 I saved the cloud backup file.
               </label>
               <label className={styles.cloudLabel} style={{ marginTop: '0.75rem' }}>
-                Type REPLACE to upload these website records and switch to Firebase read-only
+                Type REPLACE to upload these website records and protect the existing cloud ledger
                 <input
                   className={styles.cloudInput}
                   value={confirmation}
@@ -301,7 +302,7 @@ export function OneTimeWebsiteUploadSection({ userId }: { userId: string }) {
                 disabled={!canReplace}
                 onClick={() => void replaceCloudRecords()}
               >
-                {busy ? 'Uploading…' : 'Replace cloud data and make sync read-only'}
+                {busy ? 'Uploading…' : 'Replace cloud data and enable append-only sync'}
               </button>
             </>
           )}

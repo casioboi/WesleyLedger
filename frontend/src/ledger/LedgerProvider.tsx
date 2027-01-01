@@ -23,6 +23,7 @@ import {
   subscribeArchivedLedgerTransactions,
 } from './ledgerArchiveStore'
 import { useAuth } from '../context/useAuth'
+import { useToast } from '../context/ToastContext'
 import {
   upsertRemoteTransaction,
   deleteRemoteTransaction,
@@ -42,6 +43,7 @@ function newTxId(): string {
 export function LedgerProvider({ children }: { children: ReactNode }) {
   const { resolveIncomeGriEligible } = useGriEligibility()
   const { session, configured } = useAuth()
+  const { showToast } = useToast()
   const userId = configured ? session?.user.id : undefined
 
   const transactions = useSyncExternalStore(
@@ -104,23 +106,34 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
       const prev = getLedgerTransactionsSnapshot()
       setLedgerTransactions([...prev, tx])
       // Write-through to Firestore (queued offline, synced when online)
-      if (userId && !isAccountSyncConflicted(userId) && !isAccountSyncReadOnly(userId)) {
-        upsertRemoteTransaction(userId, tx).catch(() => {})
+      if (userId && !isAccountSyncConflicted(userId)) {
+        upsertRemoteTransaction(userId, tx).catch((error: unknown) => {
+          console.error('[ledger] Could not sync new transaction:', error)
+          showToast('The entry is saved on this device but could not be sent to Firebase.', 'error')
+        })
       }
     },
-    [userId]
+    [userId, showToast]
   )
 
   const removeTransaction = useCallback((id: string) => {
+    if (userId && isAccountSyncReadOnly(userId)) {
+      showToast('Existing Firebase records cannot be deleted in append-only mode.', 'error')
+      return
+    }
     const prev = getLedgerTransactionsSnapshot()
     setLedgerTransactions(prev.filter((t) => t.id !== id))
     // Delete from Firestore (queued offline, synced when online)
     if (userId && !isAccountSyncConflicted(userId) && !isAccountSyncReadOnly(userId)) {
       deleteRemoteTransaction(userId, id).catch(() => {})
     }
-  }, [userId])
+  }, [userId, showToast])
 
   const archiveTransaction = useCallback((id: string) => {
+    if (userId && isAccountSyncReadOnly(userId)) {
+      showToast('Existing Firebase records cannot be archived in append-only mode.', 'error')
+      return false
+    }
     const prev = getLedgerTransactionsSnapshot()
     const found = prev.find((t) => t.id === id)
     if (!found) return false
@@ -133,7 +146,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
       deleteRemoteTransaction(userId, id).catch(() => {})
     }
     return true
-  }, [userId])
+  }, [userId, showToast])
 
   const restoreArchivedTransaction = useCallback((id: string) => {
     const archivedPrev = getArchivedLedgerTransactionsSnapshot()
@@ -160,11 +173,14 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     } else {
       setLedgerTransactions([...activePrev, restored])
     }
-    if (userId && !isAccountSyncConflicted(userId) && !isAccountSyncReadOnly(userId)) {
-      upsertRemoteTransaction(userId, restored).catch(() => {})
+    if (userId && !isAccountSyncConflicted(userId)) {
+      upsertRemoteTransaction(userId, restored).catch((error: unknown) => {
+        console.error('[ledger] Could not sync restored transaction:', error)
+        showToast('The restored entry is saved on this device but could not be sent to Firebase.', 'error')
+      })
     }
     return true
-  }, [userId])
+  }, [userId, showToast])
 
   const clearArchivedTransactions = useCallback(() => {
     setArchivedLedgerTransactions([])

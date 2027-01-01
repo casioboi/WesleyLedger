@@ -30,6 +30,10 @@ service cloud.firestore {
       return isOwner(userId) && isApprovedUser(userId) && !isFirebaseReadOnly(userId);
     }
 
+    function canAppendReadOnlyTransaction(userId) {
+      return isOwner(userId) && isApprovedUser(userId) && isFirebaseReadOnly(userId);
+    }
+
     function canAccessUserData(userId) {
       return isAdmin() || (isOwner(userId) && isApprovedUser(userId));
     }
@@ -55,7 +59,8 @@ service cloud.firestore {
 
       match /transactions/{txId} {
         allow read:   if canAccessUserData(userId);
-        allow create: if canWriteUserData(userId) && validTransaction();
+        allow create: if (canWriteUserData(userId) || canAppendReadOnlyTransaction(userId))
+          && validTransaction();
         allow update: if canWriteUserData(userId) && validTransaction();
         allow delete: if canWriteUserData(userId);
       }
